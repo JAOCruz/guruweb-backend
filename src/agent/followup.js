@@ -4,7 +4,9 @@
 // Jay, 2026-11-27: Meta solo deja escribirle al cliente hasta 24 h después de SU último mensaje. Por eso el
 // seguimiento sale a las `horas` (22 como máximo) de ese mensaje y, pasadas 23 h, ya no se intenta (nada de
 // «No enviado»). Hay interruptor general (business_info.seguimiento_cotizaciones.activo) y por cliente
-// (clients.followup_off), y solo va a los chats que atiende el bot: los de los digitadores no se tocan.
+// (clients.followup_on).
+// Jay, 2026-11-30: viene apagado para todos; el equipo lo enciende por cliente desde el chat cuando aplica, y
+// entonces sale aunque el chat lo atienda un digitador (encenderlo a mano ya es la decisión).
 // Cada factura se marca (followup_at) antes de enviar; si WhatsApp falla queda followup_error y no se reintenta.
 const pool = require('../db/pool');
 const Message = require('../models/Message');
@@ -16,16 +18,6 @@ const { botForzadoApagado } = require('../whatsapp/forzarApagado');
 const MAX_HOURS = 22; // a las 22 h del último mensaje del cliente, dentro de las 24 h de Meta
 const WINDOW_LIMIT_HOURS = 23; // después de esto ya no se intenta
 const MIN_AFTER_SEND_HOURS = 1; // nunca justo después de mandar la cotización
-
-// Dobles para pruebas: si el bot atiende ese chat
-let deps = null;
-function _setDeps(d) { deps = d || null; }
-function botOwns(phone) {
-  if (deps?.botOwns) return deps.botOwns(phone);
-  const handler = require('../whatsapp/handler'); // perezoso: arrastra Baileys
-  const { engineFor } = require('./engine');
-  return engineFor(phone) === 'agent' && handler.shouldBotRespond(phone);
-}
 
 let sender = null;
 function getSender() {
@@ -60,20 +52,19 @@ async function processFollowups(now = new Date()) {
   const zona = info.horario?.zona || 'America/Santo_Domingo';
 
   // The client's last message opens Meta's 24 h window; it must be before the quote (no reply since)
-  const { rows: candidates } = await pool.query(
+  const { rows } = await pool.query(
     `SELECT i.* FROM invoices i
      LEFT JOIN clients c ON c.id = i.client_id
      CROSS JOIN LATERAL (SELECT MAX(m.created_at) AS last_in FROM messages m
                          WHERE m.phone = i.client_phone AND m.direction = 'inbound') li
      WHERE i.status = 'sent' AND i.client_phone IS NOT NULL AND i.followup_at IS NULL AND i.sent_at IS NOT NULL
-       AND COALESCE(c.followup_off, false) = false
+       AND c.followup_on = true
        AND i.sent_at <= $1::timestamptz - make_interval(hours => $4)
        AND li.last_in IS NOT NULL AND li.last_in <= i.sent_at
        AND li.last_in <= $1::timestamptz - make_interval(hours => $2)
        AND li.last_in > $1::timestamptz - make_interval(hours => $3)
      ORDER BY i.sent_at`,
     [now, horas, WINDOW_LIMIT_HOURS, MIN_AFTER_SEND_HOURS]);
-  const rows = candidates.filter((inv) => botOwns(inv.client_phone));
 
   let sent = 0;
   for (const invoice of rows) {
@@ -120,4 +111,4 @@ function startFollowups(intervalMs = 10 * 60 * 1000) {
   return setInterval(run, intervalMs);
 }
 
-module.exports = { processFollowups, followupText, startFollowups, _setSender, _setDeps };
+module.exports = { processFollowups, followupText, startFollowups, _setSender };

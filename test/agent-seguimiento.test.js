@@ -2,7 +2,8 @@
 // contesta, el bot le escribe una sola vez para darle seguimiento, en horario.
 // Jay, 2026-11-27: Meta solo deja escribir hasta 24 h después del último mensaje del cliente, así que el
 // seguimiento sale a las 22 h de ese mensaje (dentro del plazo) y, si ya pasaron 23 h, no se intenta. Hay
-// interruptor general y por cliente, y solo va a chats que atiende el bot.
+// interruptor general y por cliente.
+// Jay, 2026-11-30: viene apagado; el equipo lo enciende por cliente (y entonces sale aunque el chat sea manual).
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -17,8 +18,6 @@ const NOW = new Date('2026-10-27T19:00:00Z');
 const hoursAgo = (h) => new Date(NOW.getTime() - h * 3600 * 1000);
 
 let sent, sendImpl, adminId, clientId;
-let owns;
-followup._setDeps({ botOwns: (phone) => owns(phone) });
 followup._setSender({
   sendText: async (to, text) => {
     sent.push({ to, text });
@@ -29,7 +28,6 @@ followup._setSender({
 test.beforeEach(async () => {
   sent = [];
   sendImpl = null;
-  owns = () => true;
   clearCache();
   await createAgentSchema();
   await pool.query('ALTER TABLE invoices ADD COLUMN sent_at TIMESTAMPTZ');
@@ -38,8 +36,10 @@ test.beforeEach(async () => {
   await runSqlFile('migrations/20260927_activity_log.sql');
   await runSqlFile('migrations/20261027_politicas_seguimiento.sql');
   await runSqlFile('migrations/20261127_seguimiento_interruptores.sql');
+  await runSqlFile('migrations/20261130_seguimiento_por_cliente.sql');
   adminId = await createUser('leandro', 'admin', 'Leandro');
   clientId = (await pool.query(`INSERT INTO clients (phone, name) VALUES ($1, 'Yadily Pérez') RETURNING id`, [PHONE])).rows[0].id;
+  await pool.query('UPDATE clients SET followup_on = true WHERE id = $1', [clientId]); // lo encendieron en el chat
 });
 test.after(async () => { await pool.end(); });
 
@@ -143,8 +143,8 @@ test('«horas» de más de 22 se toma como 22 (si no, nunca saldría)', async ()
   assert.deepEqual(await followup.processFollowups(NOW), { sent: 1 });
 });
 
-test('un cliente con el seguimiento apagado no lo recibe', async () => {
-  await pool.query('UPDATE clients SET followup_off = true WHERE id = $1', [clientId]);
+test('viene apagado: un cliente al que nadie le encendió el seguimiento no lo recibe', async () => {
+  await pool.query('UPDATE clients SET followup_on = DEFAULT WHERE id = $1', [clientId]);
   await inbound(hoursAgo(22.5));
   const inv = await makeInvoice();
   assert.deepEqual(await followup.processFollowups(NOW), { sent: 0 });
@@ -152,12 +152,11 @@ test('un cliente con el seguimiento apagado no lo recibe', async () => {
   assert.equal((await pool.query('SELECT followup_at FROM invoices WHERE id = $1', [inv.id])).rows[0].followup_at, null);
 });
 
-test('solo en chats que atiende el bot: los de los digitadores no reciben seguimiento automático', async () => {
-  owns = () => false;
+test('encendido a mano, sale aunque el chat lo atienda un digitador y no el bot', async () => {
+  // no hay doble de botOwns: el seguimiento ya no mira quién atiende el chat
   await inbound(hoursAgo(22.5));
   await makeInvoice();
-  assert.deepEqual(await followup.processFollowups(NOW), { sent: 0 });
-  assert.equal(sent.length, 0);
+  assert.deepEqual(await followup.processFollowups(NOW), { sent: 1 });
 });
 
 test('si WhatsApp falla queda anotado y no se reintenta', async () => {

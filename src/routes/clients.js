@@ -129,12 +129,13 @@ router.post('/', async (req, res) => {
   }
 });
 
-// Seguimiento automático de cotizaciones para este cliente (src/agent/followup.js). Lo cambia cualquiera del equipo.
+// Seguimiento automático de cotizaciones para este cliente (src/agent/followup.js). Viene apagado; lo enciende
+// cualquiera del equipo.
 router.get('/:id/followup', async (req, res) => {
   try {
-    const { rows } = await pool.query('SELECT followup_off FROM clients WHERE id = $1', [Number(req.params.id) || 0]);
+    const { rows } = await pool.query('SELECT followup_on FROM clients WHERE id = $1', [Number(req.params.id) || 0]);
     if (!rows[0]) return res.status(404).json({ error: 'Client not found' });
-    res.json({ followup_off: rows[0].followup_off === true });
+    res.json({ followup_on: rows[0].followup_on === true });
   } catch (err) {
     console.error('Client followup read error:', err.code || err.message);
     res.status(500).json({ error: 'No se pudo leer el seguimiento' });
@@ -142,18 +143,18 @@ router.get('/:id/followup', async (req, res) => {
 });
 
 router.put('/:id/followup', async (req, res) => {
-  const off = (req.body || {}).followup_off;
-  if (typeof off !== 'boolean') return res.status(400).json({ error: 'followup_off debe ser true o false' });
+  const on = (req.body || {}).followup_on;
+  if (typeof on !== 'boolean') return res.status(400).json({ error: 'followup_on debe ser true o false' });
   try {
     const { rows } = await pool.query(
-      'UPDATE clients SET followup_off = $1, updated_at = NOW() WHERE id = $2 RETURNING id, name, phone, followup_off',
-      [off, Number(req.params.id) || 0]);
+      'UPDATE clients SET followup_on = $1, updated_at = NOW() WHERE id = $2 RETURNING id, name, phone, followup_on',
+      [on, Number(req.params.id) || 0]);
     if (!rows[0]) return res.status(404).json({ error: 'Client not found' });
     await safeLog(() => logActivity(req, {
       category: 'clientes', action: 'client.followup', entityType: 'client', entityId: rows[0].id,
-      summary: `${off ? 'Apagó' : 'Encendió'} el seguimiento automático de ${rows[0].name || 'un cliente'}`,
+      summary: `${on ? 'Encendió' : 'Apagó'} el seguimiento automático de ${rows[0].name || 'un cliente'}`,
     }));
-    res.json({ followup_off: rows[0].followup_off });
+    res.json({ followup_on: rows[0].followup_on });
   } catch (err) {
     console.error('Client followup update error:', err.code || err.message);
     res.status(500).json({ error: 'No se pudo guardar el seguimiento' });

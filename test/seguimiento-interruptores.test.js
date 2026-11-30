@@ -18,6 +18,8 @@ test.before(async () => {
   await runSqlFile('migrations/20261027_politicas_seguimiento.sql');
   await runSqlFile('migrations/20261127_seguimiento_interruptores.sql');
   await runSqlFile('migrations/20261127_seguimiento_interruptores.sql'); // idempotente
+  await runSqlFile('migrations/20261130_seguimiento_por_cliente.sql');
+  await runSqlFile('migrations/20261130_seguimiento_por_cliente.sql'); // idempotente
   for (const [u, role] of [['adm', 'admin'], ['dig', 'digitador']]) {
     const { rows } = await pool.query(`INSERT INTO users (username, email, password_hash, name, role) VALUES ($1,$2,'x',$1,$3) RETURNING id, username, email, role`, [u, `${u}@t.co`, role]);
     tok[u] = generateToken(rows[0]);
@@ -53,14 +55,14 @@ test('interruptor general: todos lo leen, solo el admin lo cambia, y conserva la
   assert.match(log.rows[0].summary, /Apagó el seguimiento/);
 });
 
-test('interruptor por cliente: cualquiera del equipo lo ve y lo cambia desde el chat', async () => {
+test('interruptor por cliente: viene apagado y cualquiera del equipo lo enciende desde el chat', async () => {
   let r = await (await call('GET', `/api/clients/${clientId}/followup`, 'dig')).json();
-  assert.deepEqual(r, { followup_off: false });
-  assert.equal((await call('PUT', `/api/clients/${clientId}/followup`, 'dig', { followup_off: 'x' })).status, 400);
-  r = await (await call('PUT', `/api/clients/${clientId}/followup`, 'dig', { followup_off: true })).json();
-  assert.deepEqual(r, { followup_off: true });
-  assert.equal((await pool.query('SELECT followup_off FROM clients WHERE id = $1', [clientId])).rows[0].followup_off, true);
+  assert.deepEqual(r, { followup_on: false });
+  assert.equal((await call('PUT', `/api/clients/${clientId}/followup`, 'dig', { followup_on: 'x' })).status, 400);
+  r = await (await call('PUT', `/api/clients/${clientId}/followup`, 'dig', { followup_on: true })).json();
+  assert.deepEqual(r, { followup_on: true });
+  assert.equal((await pool.query('SELECT followup_on FROM clients WHERE id = $1', [clientId])).rows[0].followup_on, true);
   assert.equal((await call('GET', '/api/clients/99999/followup', 'dig')).status, 404);
   const log = await pool.query(`SELECT summary FROM activity_log WHERE action = 'client.followup'`);
-  assert.match(log.rows[0].summary, /Apagó el seguimiento automático de Ana/);
+  assert.match(log.rows[0].summary, /Encendió el seguimiento automático de Ana/);
 });
