@@ -249,7 +249,7 @@ async function respondNow(phone, text, { media = [], provider, now = new Date(),
   const turn = { messages: [], toolCount: 0, allowed: new Set(), totals: [], handoffMessage: null, wrote: false };
   const done = (reply, note) => {
     console.log(`[Agent] ${phone} ${note} calls=${stats.calls} tools=${stats.tools} ${Date.now() - t0}ms`);
-    return { reply, toolLogIds: ctx.toolLogIds, handoff: !!turn.handoffMessage || ctx.handedOff };
+    return { reply, toolLogIds: ctx.toolLogIds, handoff: !!turn.handoffMessage || ctx.handedOff, wrote: turn.wrote };
   };
   try {
     provider = provider || getProvider();
@@ -311,7 +311,8 @@ async function respondNow(phone, text, { media = [], provider, now = new Date(),
  * @param {(text: string, info: { handoff: boolean }) => Promise<number|null>} [opts.deliver] envía y guarda la
  *   respuesta; devuelve el id del mensaje guardado (o null). Corre dentro del candado del teléfono y las herramientas
  *   del turno se ligan a ese id. info.handoff es true cuando este mismo turno pasó el chat a una persona (el chat ya
- *   está en manual, pero su mensaje de espera debe mandarse). Tiene un tope de opts.deliverTimeoutMs (20 s por
+ *   está en manual, pero su mensaje de espera debe mandarse); info.wrote, cuando el turno creó algo (solicitud,
+ *   cotización, documento). Tiene un tope de opts.deliverTimeoutMs (20 s por
  *   defecto): pasado ese tiempo el ciclo sigue sin ligar nada.
  * @param {number} [opts.deliverTimeoutMs]
  * @param {number|null} [opts.cutoff] id del último inbound del lote: los inbound guardados después no entran al
@@ -329,10 +330,10 @@ function respond(phone, text, opts = {}) {
       console.log(`[Agent] ${phone} turno omitido: el bot ya no responde este chat`);
       return '';
     }
-    const { reply, toolLogIds, handoff } = await respondNow(phone, text, opts);
+    const { reply, toolLogIds, handoff, wrote } = await respondNow(phone, text, opts);
     if (typeof opts.deliver === 'function' && reply && reply !== AI_DEFERRED) {
       try {
-        const messageId = await withTimeout(Promise.resolve(opts.deliver(reply, { handoff })), opts.deliverTimeoutMs || DELIVER_TIMEOUT_MS);
+        const messageId = await withTimeout(Promise.resolve(opts.deliver(reply, { handoff, wrote })), opts.deliverTimeoutMs || DELIVER_TIMEOUT_MS);
         await attachToolLogs(messageId, toolLogIds);
       } catch (err) {
         console.error(`[Agent] ${phone} entrega falló:`, err.code || err.name || 'error');

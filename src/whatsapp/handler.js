@@ -46,6 +46,12 @@ function bufferDelayMs(phone, buf) {
   return Math.max(0, Math.min(wait, buf.firstAt + max - Date.now()));
 }
 
+// Lotes del agente que ya salieron del buffer y no han terminado (análisis de medios + turno + entrega).
+// Mientras haya uno, el lote siguiente de ese teléfono no se cierra: lo que el cliente mande mientras el bot
+// piensa se junta y se responde una sola vez al terminar (captura de Leandro, 2026-12-01: 4 mensajes en un minuto).
+const agentInFlight = new Map(); // phone → número de lotes en curso
+const BUSY_RECHECK_MS = 1000;
+
 function bufferMessage(phone, payload, sock) {
   if (!phoneBuffers.has(phone)) {
     phoneBuffers.set(phone, { messages: [], timer: null, sock, firstAt: Date.now() });
@@ -54,13 +60,54 @@ function bufferMessage(phone, payload, sock) {
   buf.messages.push(payload);
   buf.sock = sock;
   if (buf.timer) clearTimeout(buf.timer);
-  buf.timer = setTimeout(() => {
-    const batch = buf.messages.splice(0);
-    phoneBuffers.delete(phone);
-    (batchProcessorOverride || processBatch)(phone, batch, sock).catch(err =>
-      console.error('[WA] Batch processing error:', err.message)
-    );
-  }, bufferDelayMs(phone, buf));
+  buf.timer = setTimeout(() => flushBuffer(phone), bufferDelayMs(phone, buf));
+}
+
+function flushBuffer(phone) {
+  const buf = phoneBuffers.get(phone);
+  if (!buf) return;
+  const agent = engineFor(phone) === 'agent';
+  if (agent && (agentInFlight.get(phone) || 0) > 0) {
+    buf.timer = setTimeout(() => flushBuffer(phone), BUSY_RECHECK_MS); // el bot sigue pensando: seguir juntando
+    return;
+  }
+  const batch = buf.messages.splice(0);
+  phoneBuffers.delete(phone);
+  if (!batch.length) return;
+  if (agent) agentInFlight.set(phone, (agentInFlight.get(phone) || 0) + 1);
+  let run;
+  try {
+    run = Promise.resolve((batchProcessorOverride || processBatch)(phone, batch, buf.sock));
+  } catch (err) {
+    run = Promise.reject(err);
+  }
+  run
+    .catch((err) => console.error('[WA] Batch processing error:', err.message))
+    .finally(() => {
+      if (!agent) return;
+      const n = (agentInFlight.get(phone) || 1) - 1;
+      if (n > 0) agentInFlight.set(phone, n); else agentInFlight.delete(phone);
+    });
+}
+
+// ¿El cliente mandó algo que todavía espera en el buffer?
+const hasBuffered = (phone) => (phoneBuffers.get(phone)?.messages.length || 0) > 0;
+
+// Devuelve un lote al principio del buffer (su respuesta se descartó porque el cliente siguió escribiendo).
+function requeueBatch(phone, batch, sock) {
+  if (!phoneBuffers.has(phone)) phoneBuffers.set(phone, { messages: [], timer: null, sock, firstAt: Date.now() });
+  const buf = phoneBuffers.get(phone);
+  buf.messages.unshift(...batch);
+  if (!buf.timer) buf.timer = setTimeout(() => flushBuffer(phone), bufferDelayMs(phone, buf));
+}
+
+// Solo pruebas: saca lo que espera en el buffer de un teléfono (sin procesarlo).
+function _takeBuffered(phone) {
+  const buf = phoneBuffers.get(phone);
+  if (!buf) return [];
+  if (buf.timer) clearTimeout(buf.timer);
+  phoneBuffers.delete(phone);
+  return buf.messages;
 }
 
 // ── AI quota-backoff retry queue ──
@@ -80,10 +127,18 @@ function _setAIRetryDelayMs(ms) {
 // herramientas del turno (respond lo hace dentro del candado del teléfono).
 // Si el chat dejó de ser del bot mientras el turno corría (un empleado lo tomó, pausa, cambio de modo) no se
 // manda nada; salvo que fue este mismo turno el que lo pasó a una persona: su mensaje de espera sí va.
-function agentDeliver(sock, remoteJid, phone) {
-  return async (text, { handoff = false } = {}) => {
+// Si el cliente mandó algo más mientras el bot pensaba, la respuesta no sale (contestaría algo ya viejo): se marca
+// state.dropped y processBatchNow devuelve el lote a la cola para responder todo junto. No aplica si el turno ya
+// creó algo (repetirlo lo duplicaría) ni al mensaje de un traspaso.
+function agentDeliver(sock, remoteJid, phone, state = {}) {
+  return async (text, { handoff = false, wrote = false } = {}) => {
     if (!handoff && !shouldBotRespond(phone)) {
       console.log(`[WA] Agent reply dropped — bot no longer responding to ${phone}`);
+      return null;
+    }
+    if (!handoff && !wrote && hasBuffered(phone)) {
+      console.log(`[WA] Agent reply dropped — ${phone} wrote again while the bot was thinking`);
+      state.dropped = true;
       return null;
     }
     await sock.sendMessage(remoteJid, { text });
@@ -95,8 +150,8 @@ function agentDeliver(sock, remoteJid, phone) {
 }
 
 // Opciones comunes de respond para un chat del agente.
-function agentOpts(phone, media, sock, remoteJid) {
-  return { media: media || [], shouldRun: () => shouldBotRespond(phone), deliver: agentDeliver(sock, remoteJid, phone) };
+function agentOpts(phone, media, sock, remoteJid, state) {
+  return { media: media || [], shouldRun: () => shouldBotRespond(phone), deliver: agentDeliver(sock, remoteJid, phone, state) };
 }
 
 // `media`: los medios del lote (solo el agente los usa; el motor viejo recibe `savedMedia`).
@@ -440,6 +495,10 @@ async function processBatchNow(phone, batch, sock, { agent, cutoff = null }) {
       const { transcribeAudio, analyzeDocument } = mediaAnalysisOverride || require('../llm/mediaAnalysis');
       await Promise.all(allMedia.map(async (media) => {
         try {
+          if (media.analyzed) { // lote devuelto a la cola: ya se analizó y se guardó
+            if (media.transcription) combinedText = combinedText ? `${combinedText} ${media.transcription}` : media.transcription;
+            return;
+          }
           if (media.media_type === 'audio') {
             const transcription = await transcribeAudio(media.file_path, media.mime_type);
             if (transcription) {
@@ -461,6 +520,8 @@ async function processBatchNow(phone, batch, sock, { agent, cutoff = null }) {
       // survives across batches (no more "context reset" between consecutive photos)
       // and employees can read the extracted text in the dashboard.
       await Promise.all(allMedia.map(async (media) => {
+        if (media.analyzed) return;
+        media.analyzed = true;
         try {
           const label = media.transcription
             ? `[🎤 Voz transcrita]: ${media.transcription}`
@@ -503,7 +564,9 @@ async function processBatchNow(phone, batch, sock, { agent, cutoff = null }) {
   // un lote encolado mientras el turno anterior lo pasó a una persona no corre el modelo ni manda nada.
   // Ya estamos dentro del candado del teléfono (processBatch): respond no vuelve a encolar.
   if (agent) {
-    const response = await agentRespond(phone, combinedText, { ...agentOpts(phone, allMedia, sock, remoteJid), alreadyLocked: true, cutoff });
+    const state = {};
+    const response = await agentRespond(phone, combinedText, { ...agentOpts(phone, allMedia, sock, remoteJid, state), alreadyLocked: true, cutoff });
+    if (state.dropped) return requeueBatch(phone, batch, sock);
     if (response === AI_DEFERRED) scheduleAIRetry(phone, combinedText, null, remoteJid, sock, null, allMedia, cutoff);
     return;
   }
@@ -799,6 +862,7 @@ function handleHistoryMessage(msg) {
 
 module.exports = {
   bufferMessage,
+  _takeBuffered, // solo pruebas
   processBatch, // exportado para las pruebas (bufferMessage espera 3 s, o de 4 a 15 s con el agente)
   BUFFER_TIMING: { MESSAGE_BUFFER_MS, AGENT_BUFFER_MS, AGENT_BUFFER_MAX_MS },
   _setAIRetryDelayMs, // solo pruebas

@@ -298,6 +298,48 @@ test('si un empleado toma el chat mientras el agente responde, la respuesta no s
   assert.deepEqual(await outbound(AGENT), []);
 });
 
+// Captura de Leandro (2026-12-01): el bot contestó «no pude abrir su foto» cuando la clienta ya había mandado más.
+test('si el cliente escribe mientras el bot piensa, esa respuesta no se manda y el siguiente turno responde todo junto', async () => {
+  const p = createFakeProvider([
+    () => {
+      // llega otro mensaje del cliente mientras el modelo piensa
+      handler.bufferMessage(AGENT, batch(AGENT, 'para realizar la compulsa')[0], sock);
+      return { text: 'No pude abrir su foto' };
+    },
+    (messages) => ({ text: `Todo junto: ${messages[messages.length - 1].text}` }),
+  ]);
+  setFakeProvider(p);
+  handler._setBatchProcessor(async () => {}); // el lote siguiente lo corre la prueba a mano
+  try {
+    await inbound(AGENT, 'aquí está el documento');
+    await handler.processBatch(AGENT, batch(AGENT, 'aquí está el documento'), sock);
+    assert.deepEqual(sent, [], 'la respuesta vieja no salió');
+    const pending = handler._takeBuffered(AGENT);
+    assert.deepEqual(pending.map((b) => b.text), ['aquí está el documento', 'para realizar la compulsa'], 'el lote vuelve a la cola, antes de lo nuevo');
+    await inbound(AGENT, 'para realizar la compulsa');
+    await handler.processBatch(AGENT, pending, sock);
+    assert.equal(sent.length, 1);
+    assert.match(sent[0].text, /^Todo junto: .*aquí está el documento.*para realizar la compulsa/);
+  } finally {
+    handler._setBatchProcessor(null);
+  }
+});
+
+test('si el turno ya creó algo (una solicitud), la respuesta sale aunque el cliente haya escrito más', async () => {
+  setFakeProvider(createFakeProvider([
+    { toolCalls: [{ id: '1', name: 'crear_solicitud', args: { servicio: 'Poder', detalles: 'para su mamá' } }] },
+    () => { handler.bufferMessage(AGENT, batch(AGENT, 'gracias')[0], sock); return { text: 'Listo, ya quedó su solicitud' }; },
+  ]));
+  handler._setBatchProcessor(async () => {});
+  try {
+    await handler.processBatch(AGENT, batch(AGENT, 'quiero el poder'), sock);
+    assert.deepEqual(sent.map((m) => m.text), ['Listo, ya quedó su solicitud'], 'repetir el turno duplicaría la solicitud');
+    assert.deepEqual(handler._takeBuffered(AGENT).map((b) => b.text), ['gracias'], 'el lote no vuelve a la cola');
+  } finally {
+    handler._setBatchProcessor(null);
+  }
+});
+
 test('la respuesta guardada lleva el cliente aunque se haya registrado durante el turno', async () => {
   const NEW = '18095550399';
   process.env.BOT_AGENT_PHONES = `${AGENT},${NEW}`;

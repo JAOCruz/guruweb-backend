@@ -104,8 +104,12 @@ test.describe('espera del lote', () => {
     process.env.BOT_ENGINE = 'legacy';
     process.env.BOT_AGENT_PHONES = AGENT;
     batches = [];
+    handler._takeBuffered(AGENT);
+    handler._takeBuffered(LEGACY);
     handler._setBatchProcessor(async (phone, batch) => { batches.push({ phone, batch, at: Date.now() }); });
   });
+  // El lote en curso termina en una microtarea; hasta entonces el siguiente lote del mismo chat sigue juntando.
+  const settled = () => new Promise((r) => setImmediate(r));
   test.afterEach(() => {
     handler._setBatchProcessor(null);
     for (const k of ['BOT_ENGINE', 'BOT_AGENT_PHONES']) {
@@ -140,7 +144,7 @@ test.describe('espera del lote', () => {
     assert.equal(batches.length, 1, 'un solo lote');
   });
 
-  test('el lote nunca espera más de 15 s desde el primer mensaje', (t) => {
+  test('el lote nunca espera más de 15 s desde el primer mensaje', async (t) => {
     const timers = clock(t);
     // Un mensaje cada 3 s: sin tope, el lote se seguiría corriendo para siempre.
     for (let i = 1; i <= 5; i++) {
@@ -154,6 +158,7 @@ test.describe('espera del lote', () => {
     assert.equal(batches.length, 1);
     assert.equal(at(batches[0]), 15000, 'el tope cierra el lote a los 15 s del primer mensaje');
     assert.deepEqual(batches[0].batch.map((b) => b.text), ['m1', 'm2', 'm3', 'm4', 'm5']);
+    await settled();
     // Lo que llega después abre otro lote, con su propia espera de 4 s y su propio tope.
     handler.bufferMessage(AGENT, payload(AGENT, 'm6'), sock);
     timers.tick(3000);
@@ -168,7 +173,7 @@ test.describe('espera del lote', () => {
     assert.equal(batches.length, 2, 'ningún mensaje se pierde ni se repite');
   });
 
-  test('BOT_ESPERA_MS y BOT_ESPERA_MAX_MS cambian la espera; un valor inválido usa el de siempre', (t) => {
+  test('BOT_ESPERA_MS y BOT_ESPERA_MAX_MS cambian la espera; un valor inválido usa el de siempre', async (t) => {
     const timers = clock(t);
     const keep = { a: process.env.BOT_ESPERA_MS, b: process.env.BOT_ESPERA_MAX_MS };
     try {
@@ -179,6 +184,7 @@ test.describe('espera del lote', () => {
       assert.equal(batches.length, 0);
       timers.tick(1);
       assert.equal(at(batches[0]), 2000);
+      await settled();
       process.env.BOT_ESPERA_MS = 'rápido';
       handler.bufferMessage(AGENT, payload(AGENT, 'b'), sock);
       timers.tick(3999);
@@ -189,6 +195,34 @@ test.describe('espera del lote', () => {
       if (keep.a === undefined) delete process.env.BOT_ESPERA_MS; else process.env.BOT_ESPERA_MS = keep.a;
       if (keep.b === undefined) delete process.env.BOT_ESPERA_MAX_MS; else process.env.BOT_ESPERA_MAX_MS = keep.b;
     }
+  });
+
+  // Captura de Leandro (2026-12-01): mientras el bot tardaba con un documento, la clienta mandó 2 fotos y un texto y
+  // el bot contestó cada foto por separado (4 mensajes en un minuto). Mientras el bot piensa, el lote sigue abierto.
+  test('chat con agente: lo que llega mientras el bot piensa se junta en un solo lote, aunque pasen más de 15 s', async (t) => {
+    const timers = clock(t);
+    let finish;
+    handler._setBatchProcessor(async (phone, batch) => {
+      batches.push({ phone, batch, at: Date.now() });
+      if (batches.length === 1) await new Promise((r) => { finish = r; });
+    });
+    handler.bufferMessage(AGENT, payload(AGENT, '', { id: 1, media_type: 'document' }), sock);
+    timers.tick(4000);
+    assert.equal(batches.length, 1, 'el documento se procesa a los 4 s');
+    handler.bufferMessage(AGENT, payload(AGENT, '', { id: 2, media_type: 'image' }), sock);
+    timers.tick(6000);
+    handler.bufferMessage(AGENT, payload(AGENT, '', { id: 3, media_type: 'image' }), sock);
+    timers.tick(6000);
+    handler.bufferMessage(AGENT, payload(AGENT, 'para realizar la compulsa'), sock);
+    timers.tick(30000);
+    assert.equal(batches.length, 1, 'mientras el primer lote sigue, no se abre otro turno');
+    finish();
+    await settled();
+    timers.tick(1000);
+    assert.equal(batches.length, 2);
+    assert.deepEqual(batches[1].batch.map((b) => b.savedMedia?.id || b.text), [2, 3, 'para realizar la compulsa']);
+    timers.tick(60000);
+    assert.equal(batches.length, 2, 'un solo lote para todo lo que llegó');
   });
 
   test('chat legacy sigue con 3 s: no usa la espera del agente ni su tope', (t) => {
