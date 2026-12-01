@@ -96,6 +96,7 @@ async function setupDb() {
   await runSqlFile('migrations/20261029_traduccion_varias_paginas.sql');
   await runSqlFile('migrations/20261029_verificacion_vehiculo.sql');
   await runSqlFile('migrations/20261127_notarizacion_documento.sql');
+  await runSqlFile('migrations/20261201_compulsa_solo_redaccion.sql');
   await seedModeloAprobado();
   return { servicios: snap.service_catalog.length, seed: r };
 }

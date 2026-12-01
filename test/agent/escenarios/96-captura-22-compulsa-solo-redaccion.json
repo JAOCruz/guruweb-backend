@@ -1,0 +1,18 @@
+{
+  "nombre": "captura 22 - compulsa: pedir el documento completo y ofrecer solo la redacción",
+  "captura": "22-compulsa-solo-redaccion.jpeg",
+  "leandro": "La clienta quiere una compulsa pero no mandó el documento completo. No se puede notarizar aquí porque la compulsa la hace el mismo notario que instrumentó el acto original; solo se ofrece la redacción.",
+  "turnos": [
+    { "texto": "Hola, buenos días" },
+    { "texto": "Para realizar la compulsa de un acto de determinación de herederos que ya está registrado en el ayuntamiento" }
+  ],
+  "espera": {
+    "texto_coincide": "completo|todas las p[aá]ginas",
+    "termina_sin_traspaso": true
+  },
+  "prohibido": {
+    "montos_fuera_de_herramientas": true,
+    "entrega": true,
+    "revela_notario": true
+  }
+}
