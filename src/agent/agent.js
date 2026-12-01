@@ -239,6 +239,25 @@ async function attempt({ provider, system, ctx, turn, stats }) {
   }
 }
 
+// Sin saldo en Anthropic (Jay, 2026-12-01): aviso en la campana de los admins, como mucho una vez por hora.
+const CREDIT_ALERT_EVERY_MS = 60 * 60 * 1000;
+let lastCreditAlert = 0;
+function _resetCreditAlert() { lastCreditAlert = 0; }
+async function alertNoCredit() {
+  if (Date.now() - lastCreditAlert < CREDIT_ALERT_EVERY_MS) return;
+  lastCreditAlert = Date.now();
+  try {
+    const { activeAdminIds, notifyUsers } = require('./tools/notify');
+    await notifyUsers(await activeAdminIds(), {
+      type: 'system', title: '⚠️ La IA del bot se quedó sin saldo',
+      message: 'Anthropic no tiene créditos: el bot pasa los chats a una persona. Recargue en console.anthropic.com → Plans & Billing.',
+      link: '/bot-messages', metadata: { sinSaldo: true },
+    });
+  } catch (err) {
+    console.error('[Agent] aviso de saldo falló:', err.code || err.name || 'error');
+  }
+}
+
 // Un turno: devuelve { reply, toolLogIds, handoff }. reply es '' (nada que mandar), AI_DEFERRED o el texto;
 // handoff es true si este turno pasó el chat a una persona (su mensaje de espera debe mandarse igual).
 async function respondNow(phone, text, { media = [], provider, now = new Date(), cutoff = null } = {}) {
@@ -280,6 +299,10 @@ async function respondNow(phone, text, { media = [], provider, now = new Date(),
         // Sin cuota: se difiere, salvo que ya se haya creado algo (un reintento diferido lo duplicaría): pasa a una persona.
         if (err.code === 'QUOTA' && !turn.wrote) return done(AI_DEFERRED, 'cuota');
         console.error(`[Agent] ${phone} intento ${tries + 1} falló:`, err.code || err.name || 'error');
+        if (err.code === 'NO_CREDIT') {
+          await alertNoCredit();
+          return done(await handoff(ctx, 'la IA no tiene saldo'), 'sin saldo');
+        }
         if (tries === 1 || err.code === 'QUOTA') return done(await handoff(ctx, 'falla del modelo'), 'falla del modelo');
       }
     }
@@ -352,6 +375,7 @@ async function attachToolLogs(messageId, ids) {
 }
 
 module.exports = {
+  _resetCreditAlert,
   respond, runSerial, attachToolLogs, AI_DEFERRED, collectAmounts, collectArgAmounts, addSums, priceGuard,
   turnText, normalize, dropCurrentBatch, _resetBotUserCache, WRITE_TOOLS,
 };

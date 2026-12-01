@@ -53,10 +53,14 @@ async function chat({ system, messages, tools = [], timeoutMs }) {
     };
   } catch (err) {
     if (err.code === 'TIMEOUT') throw err;
+    if (isNoCredit(err)) { const e = new Error('Sin saldo en Anthropic'); e.code = 'NO_CREDIT'; throw e; }
     if (isQuotaError(err)) { const e = new Error('Cuota agotada'); e.code = 'QUOTA'; throw e; }
     throw err;
   }
 }
+
+// La cuenta de Anthropic sin créditos responde 400 "Your credit balance is too low…"
+const isNoCredit = (err) => err?.status === 400 && /credit balance/i.test(`${err.message || ''} ${err.error?.error?.message || ''}`);
 
 // Búsqueda web con la herramienta de servidor de Anthropic. Devuelve { text, sources: [url] }.
 async function search({ prompt, timeoutMs = 15000 }) {
@@ -89,4 +93,4 @@ async function search({ prompt, timeoutMs = 15000 }) {
   }
 }
 
-module.exports = { chat, search, toClaudeMessages, claudeRequest };
+module.exports = { chat, search, toClaudeMessages, claudeRequest, isNoCredit };

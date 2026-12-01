@@ -487,3 +487,22 @@ test('clearHandoffState no borra un traspaso más nuevo que el momento de devolv
   await settle();
   assert.deepEqual(await handoffRows(), []);
 });
+
+// Jay, 2026-12-01: la IA se quedó sin saldo y nadie se enteró hasta que un cliente se quejó. Ahora avisa en la campana.
+test('sin saldo en la IA: pasa el chat a una persona sin reintentar y avisa a los admins, una vez por hora', async () => {
+  const agent = require('../src/agent/agent');
+  agent._resetCreditAlert();
+  let calls = 0;
+  const noCredit = () => { calls++; const e = new Error('Your credit balance is too low'); e.code = 'NO_CREDIT'; throw e; };
+  setFakeProvider({ name: 'fake', calls: [], chat: async () => noCredit() });
+  await handler.processBatch(AGENT, batch(AGENT, 'hola'), sock);
+  assert.equal(calls, 1, 'sin saldo no se reintenta');
+  assert.equal(sent.length, 1, 'el cliente recibe el mensaje de espera del traspaso');
+  let avisos = (await notifs('system')).filter((n) => /sin saldo/i.test(n.title));
+  assert.equal(avisos.length, 1);
+  assert.equal(avisos[0].user_id, adminId);
+  handler.setManualMode(AGENT, false);
+  await handler.processBatch(AGENT, batch(AGENT, 'hola otra vez'), sock);
+  avisos = (await notifs('system')).filter((n) => /sin saldo/i.test(n.title));
+  assert.equal(avisos.length, 1, 'no repite el aviso dentro de la hora');
+});
