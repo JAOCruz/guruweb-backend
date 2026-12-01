@@ -15,6 +15,19 @@ function logClientAssignment(req, client, user) {
   });
 }
 
+// El mismo teléfono puede estar en varias fichas con otro formato ("(809) 555-0222" y "18095550222"); el chat las
+// junta y mostraba la asignación de cualquiera de ellas, así que reasignar "se devolvía" (Leandro, 2026-12-01).
+// Asignar o desasignar cambia todas las fichas con los mismos últimos 10 dígitos.
+async function syncDuplicatePhones(client, assignedTo) {
+  const digits = String(client.phone || '').replace(/\D/g, '');
+  if (digits.length < 10) return;
+  await pool.query(
+    `UPDATE clients SET assigned_to = $1, updated_at = NOW()
+     WHERE id <> $2 AND phone IS NOT NULL AND right(regexp_replace(phone, '\\D', '', 'g'), 10) = $3
+       AND assigned_to IS DISTINCT FROM $1`,
+    [assignedTo, client.id, digits.slice(-10)]);
+}
+
 // Notify an employee that a chat/client was assigned to them (drives the bell badge).
 async function notifyAssignment(client, assignedToUser) {
   try {
@@ -237,6 +250,7 @@ router.post('/:id/assign', requireRole('admin'), async (req, res) => {
 
     const client = await Client.update(req.params.id, { assigned_to: targetUserId });
     if (!client) return res.status(404).json({ error: 'Client not found' });
+    await syncDuplicatePhones(client, targetUserId);
 
     // Make sure messages for this phone know about the client so assignment shows up in chats
     await backfillMessagesClientId(client.id, client.phone);
@@ -308,6 +322,7 @@ router.post('/assign-by-phone', requireRole('admin'), async (req, res) => {
     }
 
     client = await Client.update(client.id, { assigned_to: targetUserId });
+    await syncDuplicatePhones(client, targetUserId);
     await backfillMessagesClientId(client.id, client.phone);
 
     // Notify the employee that a chat was assigned to them

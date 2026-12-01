@@ -54,6 +54,26 @@ test('asignar por la ruta pone el chat en manual y guarda la asignación', async
   assert.equal(st.value.avisado, false);
 });
 
+// Leandro (2026-12-01): «trato de reasignar un chat y se devuelve al digitador de antes». El cliente estaba
+// registrado dos veces con el mismo teléfono en otro formato; el chat mostraba la asignación de la ficha vieja.
+test('reasignar un chat cambia todas las fichas del mismo teléfono, aunque esté escrito en otro formato', async () => {
+  const otroDig = await createUser('thaicar', 'digitador', 'Thaicar');
+  const vieja = (await pool.query(`INSERT INTO clients (phone, name, assigned_to) VALUES ('(809) 555-0222', 'Ana', $1) RETURNING id`, [otroDig])).rows[0].id;
+  const otra = (await pool.query(`INSERT INTO clients (phone, name, assigned_to) VALUES ('18095550333', 'Otro', $1) RETURNING id`, [otroDig])).rows[0].id;
+  const post = (path, body) => fetch(`${base}/api/clients${path}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` }, body: JSON.stringify(body),
+  });
+  const asignado = async (id) => (await pool.query('SELECT assigned_to FROM clients WHERE id = $1', [id])).rows[0].assigned_to;
+  assert.equal((await post(`/${clientId}/assign`, { user_id: digId })).status, 200);
+  assert.equal(await asignado(clientId), digId);
+  assert.equal(await asignado(vieja), digId, 'la ficha duplicada también cambia');
+  assert.equal(await asignado(otra), otroDig, 'otro teléfono no se toca');
+  assert.equal((await post(`/${clientId}/assign`, { user_id: null })).status, 200);
+  assert.equal(await asignado(vieja), null, 'desasignar también llega a la duplicada');
+  assert.equal((await post('/assign-by-phone', { phone: PHONE, user_id: otroDig })).status, 200);
+  assert.equal(await asignado(vieja), otroDig, 'por teléfono también');
+});
+
 test('quitar la asignación borra el estado pero no enciende el bot', async () => {
   await assignNow(MON_0900);
   await chatUnassigned(PHONE);
