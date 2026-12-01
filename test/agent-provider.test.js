@@ -92,3 +92,26 @@ test('proveedor por defecto: Claude con clave de Anthropic, Gemini sin ella, y l
     if (keep.k === undefined) delete process.env.ANTHROPIC_API_KEY; else process.env.ANTHROPIC_API_KEY = keep.k;
   }
 });
+
+// Caché de Anthropic (Jay, 2026-12-01): la guía del bot es igual en cada turno; se marca para que Anthropic la guarde y
+// la cobre a una décima parte. La parte que cambia (hora, ficha del cliente) va aparte, sin caché.
+test('claude: la guía va en un bloque con caché y lo que cambia va aparte', () => {
+  const { claudeRequest } = require('../src/agent/provider/claude');
+  const { loadGuide } = require('../src/agent/context');
+  const system = `${loadGuide()}\n\n---\n\n## Datos del negocio\n\nAhora: lunes`;
+  const req = claudeRequest({ system, messages: convo, tools: [{ name: 'x', description: 'd', parameters: { type: 'object', properties: {} } }] });
+  assert.equal(req.system.length, 2);
+  assert.equal(req.system[0].text, loadGuide());
+  assert.deepEqual(req.system[0].cache_control, { type: 'ephemeral' });
+  assert.match(req.system[1].text, /Ahora: lunes/);
+  assert.equal(req.system[1].cache_control, undefined);
+  assert.equal(req.system.map((b) => b.text).join(''), system, 'el texto que ve el modelo no cambia');
+  assert.equal(req.tools[0].name, 'x');
+});
+
+test('claude: un system que no empieza con la guía (resúmenes) va completo, sin caché', () => {
+  const { claudeRequest } = require('../src/agent/provider/claude');
+  const req = claudeRequest({ system: 'Resuma la conversación', messages: convo });
+  assert.equal(req.system, 'Resuma la conversación');
+  assert.equal(req.tools, undefined);
+});

@@ -17,23 +17,39 @@ function toClaudeMessages(messages) {
   return out;
 }
 
+// Caché de Anthropic (Jay, 2026-12-01): la guía del bot (src/agent/guide.md) es igual en cada turno y es la mayor
+// parte del pedido. Va en su propio bloque marcado con cache_control: Anthropic la guarda unos minutos y la cobra a
+// una décima parte (las herramientas, que van antes, entran en el mismo caché). Lo que cambia en cada turno (hora,
+// datos del negocio, ficha del cliente) va en otro bloque sin caché. El texto que ve el modelo es el mismo.
+function claudeRequest({ system, messages, tools = [] }) {
+  const { loadGuide } = require('../context');
+  const guide = loadGuide();
+  const sys = typeof system === 'string' && system.startsWith(guide) && system.length > guide.length
+    ? [{ type: 'text', text: guide, cache_control: { type: 'ephemeral' } }, { type: 'text', text: system.slice(guide.length) }]
+    : system;
+  return {
+    model: process.env.BOT_CLAUDE_MODEL || 'claude-sonnet-5-5',
+    system: sys,
+    max_tokens: 1024,
+    ...(tools.length ? { tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })) } : {}),
+    messages: toClaudeMessages(messages),
+  };
+}
+
 async function chat({ system, messages, tools = [], timeoutMs }) {
   const { isQuotaError, withTimeout } = require('./index');
   const Anthropic = require('@anthropic-ai/sdk');
   const client = new Anthropic();
   try {
-    const res = await withTimeout(client.messages.create({
-      model: process.env.BOT_CLAUDE_MODEL || 'claude-sonnet-5-5',
-      system,
-      max_tokens: 1024,
-      ...(tools.length ? { tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })) } : {}),
-      messages: toClaudeMessages(messages),
-    }, { timeout: timeoutMs, maxRetries: 0 }), timeoutMs); // el ciclo del agente decide los reintentos
+    const res = await withTimeout(client.messages.create(claudeRequest({ system, messages, tools }),
+      { timeout: timeoutMs, maxRetries: 0 }), timeoutMs); // el ciclo del agente decide los reintentos
     const blocks = res.content || [];
+    const u = res.usage;
     return {
       text: blocks.filter((b) => b.type === 'text').map((b) => b.text).join(''),
       toolCalls: blocks.filter((b) => b.type === 'tool_use').map((b) => ({ id: b.id, name: b.name, args: b.input || {} })),
-      ...(res.usage ? { usage: { input: res.usage.input_tokens || 0, output: res.usage.output_tokens || 0 } } : {}),
+      ...(u ? { usage: { input: u.input_tokens || 0, output: u.output_tokens || 0,
+        cacheRead: u.cache_read_input_tokens || 0, cacheWrite: u.cache_creation_input_tokens || 0 } } : {}),
     };
   } catch (err) {
     if (err.code === 'TIMEOUT') throw err;
@@ -73,4 +89,4 @@ async function search({ prompt, timeoutMs = 15000 }) {
   }
 }
 
-module.exports = { chat, search, toClaudeMessages };
+module.exports = { chat, search, toClaudeMessages, claudeRequest };
