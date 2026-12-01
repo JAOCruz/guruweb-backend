@@ -82,6 +82,13 @@ test('no toca: menos de 30 min, chats ya respondidos, chats de una persona, mens
   assert.equal(turns.length, 0);
 });
 
+test('no se disculpa por mensajes que llegaron cuando el bot no atendía el chat, aunque después pase al bot', async () => {
+  // Captura de Leandro (2026-12-01): el chat pasó al bot en la noche y a las 7 a. m. se disculpó por un audio de la tarde
+  await msg('inbound', '[📎 audio]', minAgo(50), { status: 'manual' });
+  assert.deepEqual(await recovery.processUnanswered(NOW), { sent: 0 });
+  assert.equal(turns.length, 0);
+});
+
 test('fuera de 7 a. m. a 9 p. m. o sin conexión espera; BOT_DEMORA_MIN cambia los minutos', async () => {
   await msg('inbound', 'hola', minAgo(40));
   assert.deepEqual(await recovery.processUnanswered(new Date('2026-10-31T09:00:00Z')), { sent: 0, fueraDeHora: true }); // 5 a. m.

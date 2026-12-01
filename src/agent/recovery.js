@@ -3,7 +3,9 @@
 // sigue sin responder, manda una disculpa fija. Avisa al equipo en la campana.
 // Una vez por mensaje sin respuesta (wa_bot_state 'demora:<teléfono>'), de 7 a. m. a 9 p. m. en Santo Domingo,
 // solo en chats que atiende el bot y dentro de las 24 h en que WhatsApp deja escribirle al cliente. No toca el
-// simulador ni los mensajes viejos que llegan al reconectar (status 'old'). Lo arranca src/index.js cada 5 minutos.
+// simulador ni los mensajes viejos que llegan al reconectar (status 'old'). Tampoco los que llegaron cuando el chat no
+// era del bot (status 'manual'): pasar el chat al bot después no lo hace disculparse por ellos (Leandro, 2026-12-01).
+// Lo arranca src/index.js cada 5 minutos.
 const pool = require('../db/pool');
 const Message = require('../models/Message');
 const Client = require('../models/Client');
@@ -63,7 +65,7 @@ async function processUnanswered(now = new Date()) {
        SELECT DISTINCT ON (phone) id, phone, direction, status, created_at FROM messages
        WHERE created_at > $1::timestamptz - make_interval(hours => $3) AND phone NOT LIKE 'sim\\_%' AND phone NOT LIKE 'simulate\\_%'
        ORDER BY phone, id DESC) last
-     WHERE direction = 'inbound' AND COALESCE(status, '') <> 'old' AND created_at <= $1::timestamptz - make_interval(mins => $2)
+     WHERE direction = 'inbound' AND COALESCE(status, '') NOT IN ('old', 'manual') AND created_at <= $1::timestamptz - make_interval(mins => $2)
      ORDER BY created_at`,
     [now, mins, VENTANA_HORAS]);
 

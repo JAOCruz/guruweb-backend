@@ -68,6 +68,21 @@ test('el chat trae la miniatura del mensaje citado; si no está en el panel, lo 
   assert.equal(audio.reply_to, undefined);
 });
 
+test('un mensaje que llega a un chat que el bot no atiende queda marcado «manual» (la disculpa por demora no lo toca)', async () => {
+  const handler = require('../src/whatsapp/handler');
+  handler.setBotMode('selected'); // ningún chat activado
+  try {
+    const id = `wamid.MAN${++n}`;
+    await cloudHandler.processWebhookPayload({ entry: [{ changes: [{ field: 'messages', value: {
+      metadata: META, contacts: [{ profile: { name: 'Ana' }, wa_id: PHONE }],
+      messages: [{ from: PHONE, id, timestamp: String(Math.floor(Date.now() / 1000)), type: 'text', text: { body: 'hola' } }],
+    } }] }] });
+    assert.equal((await row(id)).status, 'manual');
+  } finally {
+    handler.setBotMode('all');
+  }
+});
+
 test('si la migración no ha corrido, el mensaje se guarda igual', async () => {
   await pool.query('ALTER TABLE messages DROP COLUMN reply_to_wa_message_id');
   try {

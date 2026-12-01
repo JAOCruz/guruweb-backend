@@ -394,7 +394,9 @@ async function processSingleMessage(message, value) {
         waJid: remoteJid,
         pushName,
         replyTo: quotedId || null,
-        status: msgTs > 0 && Date.now() - msgTs > 23 * 3600 * 1000 ? 'old' : 'sent', // the delay apology skips it
+        // the delay apology skips both: 'old' (more than 23 h) and 'manual' (the bot was not in charge of the chat when it
+        // arrived, so switching the chat to the bot later does not make it apologize for it)
+        status: msgTs > 0 && Date.now() - msgTs > 23 * 3600 * 1000 ? 'old' : !shouldBotRespond(phone) ? 'manual' : 'sent',
       });
       console.log(`[WA Cloud] ✅ Mensaje guardado en BD: inbound | phone=${phone} | jid=${remoteJid}`);
       if (client) {
