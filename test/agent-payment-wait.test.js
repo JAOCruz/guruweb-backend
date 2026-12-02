@@ -225,6 +225,37 @@ test.describe('espera del lote', () => {
     assert.equal(batches.length, 2, 'un solo lote para todo lo que llegó');
   });
 
+  // Chat de Kelvin (2026-12-02, Leandro): mandó 🚑 y un audio; el audio tardó ~9 s en bajar, el bot contestó el 🚑 solo
+  // («no pude ver sus archivos») y después otra vez con el audio. Mientras un mensaje del cliente se descarga, el lote espera.
+  test('chat con agente: un audio que todavía se descarga no deja cerrar el lote', async (t) => {
+    const timers = clock(t);
+    handler.bufferMessage(AGENT, payload(AGENT, '🚑'), sock);
+    timers.tick(2000);
+    const done = handler.startIncoming(AGENT); // llegó el aviso del audio; se está descargando
+    assert.equal(handler.hasBuffered(AGENT), true);
+    timers.tick(9000);
+    assert.equal(batches.length, 0, 'no contesta el 🚑 solo mientras baja el audio');
+    handler.bufferMessage(AGENT, payload(AGENT, '', { id: 9, media_type: 'audio' }), sock);
+    done();
+    done(); // llamarlo dos veces no descuadra la cuenta
+    timers.tick(4000);
+    assert.equal(batches.length, 1);
+    assert.deepEqual(batches[0].batch.map((b) => b.savedMedia?.id || b.text), ['🚑', 9]);
+    await settled();
+    assert.equal(handler.hasBuffered(AGENT), false);
+  });
+
+  test('una descarga que nunca termina no frena el lote más de 30 s', (t) => {
+    const timers = clock(t);
+    handler.bufferMessage(AGENT, payload(AGENT, 'hola'), sock);
+    const done = handler.startIncoming(AGENT);
+    timers.tick(29000);
+    assert.equal(batches.length, 0);
+    timers.tick(2000);
+    assert.equal(batches.length, 1, 'a los 30 s se contesta lo que hay');
+    done();
+  });
+
   test('chat legacy sigue con 3 s: no usa la espera del agente ni su tope', (t) => {
     const timers = clock(t);
     handler.bufferMessage(LEGACY, payload(LEGACY, 'hola'), sock);

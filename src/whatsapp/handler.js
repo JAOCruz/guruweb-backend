@@ -52,6 +52,29 @@ function bufferDelayMs(phone, buf) {
 const agentInFlight = new Map(); // phone → número de lotes en curso
 const BUSY_RECHECK_MS = 1000;
 
+// Mensajes del cliente que llegaron y todavía se descargan (audio, foto, documento): mientras tanto el lote no se
+// cierra, para no contestar solo lo primero y luego otra vez (chat de Kelvin, Leandro 2026-12-02). Tope de 30 s.
+const incoming = new Map(); // phone → { n, since }
+const INCOMING_MAX_MS = 30000;
+function startIncoming(phone) {
+  const cur = incoming.get(phone) || { n: 0, since: Date.now() };
+  cur.n += 1;
+  incoming.set(phone, cur);
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
+    const c = incoming.get(phone);
+    if (!c) return;
+    c.n -= 1;
+    if (c.n <= 0) incoming.delete(phone);
+  };
+}
+function isIncoming(phone) {
+  const c = incoming.get(phone);
+  return !!c && Date.now() - c.since < INCOMING_MAX_MS;
+}
+
 function bufferMessage(phone, payload, sock) {
   if (!phoneBuffers.has(phone)) {
     phoneBuffers.set(phone, { messages: [], timer: null, sock, firstAt: Date.now() });
@@ -69,6 +92,10 @@ function flushBuffer(phone) {
   const agent = engineFor(phone) === 'agent';
   if (agent && (agentInFlight.get(phone) || 0) > 0) {
     buf.timer = setTimeout(() => flushBuffer(phone), BUSY_RECHECK_MS); // el bot sigue pensando: seguir juntando
+    return;
+  }
+  if (agent && isIncoming(phone)) {
+    buf.timer = setTimeout(() => flushBuffer(phone), BUSY_RECHECK_MS); // algo del cliente todavía se descarga
     return;
   }
   const batch = buf.messages.splice(0);
@@ -91,7 +118,7 @@ function flushBuffer(phone) {
 }
 
 // ¿El cliente mandó algo que todavía espera en el buffer?
-const hasBuffered = (phone) => (phoneBuffers.get(phone)?.messages.length || 0) > 0;
+const hasBuffered = (phone) => (phoneBuffers.get(phone)?.messages.length || 0) > 0 || isIncoming(phone);
 
 // Devuelve un lote al principio del buffer (su respuesta se descartó porque el cliente siguió escribiendo).
 function requeueBatch(phone, batch, sock) {
@@ -862,6 +889,8 @@ function handleHistoryMessage(msg) {
 
 module.exports = {
   bufferMessage,
+  startIncoming,
+  hasBuffered,
   _takeBuffered, // solo pruebas
   processBatch, // exportado para las pruebas (bufferMessage espera 3 s, o de 4 a 15 s con el agente)
   BUFFER_TIMING: { MESSAGE_BUFFER_MS, AGENT_BUFFER_MS, AGENT_BUFFER_MAX_MS },

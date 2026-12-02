@@ -4,7 +4,7 @@ const ClientMedia = require('../models/ClientMedia');
 const Notification = require('../models/Notification');
 const storage = require('../utils/storage');
 const config = require('../config');
-const { shouldBotRespond, bufferMessage } = require('./handler');
+const { shouldBotRespond, bufferMessage, startIncoming } = require('./handler');
 const cloudApi = require('./cloudApi');
 const { toContactId } = require('./contactId');
 
@@ -339,6 +339,7 @@ async function processSingleMessage(message, value) {
   // Deduplicate in-memory to avoid racing on bursts / Meta retries.
   if (processingIds.has(message.id)) return;
   processingIds.add(message.id);
+  let endIncoming = () => {};
 
   try {
     const alreadyProcessed = await Message.findByWaMessageId(message.id);
@@ -365,6 +366,8 @@ async function processSingleMessage(message, value) {
     const msgTs = Number(message.timestamp || 0) * 1000;
     const isStale = msgTs > 0 && (Date.now() - msgTs) > 120000;
     const willRespond = !isStale && shouldBotRespond(phone);
+    // mientras se descarga, el lote de este chat no se cierra (el bot no contesta solo lo que llegó antes)
+    if (willRespond) endIncoming = startIncoming(phone);
 
     const tag = isStale ? '[OLD] ' : !shouldBotRespond(phone) ? '[MANUAL/INACTIVE] ' : '';
     console.log(`[WA Cloud] ${tag}Mensaje de ${phone} (${message.type})`);
@@ -415,6 +418,7 @@ async function processSingleMessage(message, value) {
     // Same as Baileys: grouped for 3s, media analyzed, then answered only if willRespond
     bufferMessage(phone, { msg: normalized, text: finalText, savedMedia, willRespond, isStale }, cloudSock(phone));
   } finally {
+    endIncoming();
     processingIds.delete(message.id);
   }
 }
