@@ -100,3 +100,26 @@ test('fuera de 7 a. m. a 9 p. m. o sin conexión espera; BOT_DEMORA_MIN cambia l
   process.env.BOT_DEMORA_MIN = '15';
   assert.deepEqual(await recovery.processUnanswered(NOW), { sent: 1 });
 });
+
+test('una reacción del cliente (❤️) no es un mensaje sin responder: no se disculpa', async () => {
+  // Chat de Yosmary (2026-12-02): reaccionó con ❤️ y a los 30 min el bot se disculpó por la demora
+  await msg('outbound', '😍', minAgo(60));
+  await msg('inbound', '❤️ reaccionó a un mensaje', minAgo(45));
+  await msg('inbound', '👍 reaccionó a: "Gracias"', minAgo(44), { phone: '18095550002' });
+  await msg('inbound', 'Quitó su reacción', minAgo(43), { phone: '18095550003' });
+  owns = new Set([PHONE, '18095550002', '18095550003']);
+  assert.deepEqual(await recovery.processUnanswered(NOW), { sent: 0 });
+  assert.equal(turns.length, 0);
+});
+
+test('la disculpa por demora está apagada salvo BOT_DEMORA=on (Jay, 2026-12-02)', () => {
+  delete process.env.BOT_DEMORA;
+  assert.equal(recovery.startRecovery(), null);
+  process.env.BOT_DEMORA = 'off';
+  assert.equal(recovery.startRecovery(), null);
+  process.env.BOT_DEMORA = 'on';
+  const t = recovery.startRecovery(60 * 60 * 1000);
+  assert.ok(t);
+  clearInterval(t);
+  delete process.env.BOT_DEMORA;
+});

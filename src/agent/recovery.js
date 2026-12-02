@@ -5,7 +5,8 @@
 // solo en chats que atiende el bot y dentro de las 24 h en que WhatsApp deja escribirle al cliente. No toca el
 // simulador ni los mensajes viejos que llegan al reconectar (status 'old'). Tampoco los que llegaron cuando el chat no
 // era del bot (status 'manual'): pasar el chat al bot después no lo hace disculparse por ellos (Leandro, 2026-12-01).
-// Lo arranca src/index.js cada 5 minutos.
+// Lo arranca src/index.js cada 5 minutos, solo con BOT_DEMORA=on en Railway: está apagada por defecto (Jay, 2026-12-02,
+// mandaba mensajes que el cliente no esperaba). Las reacciones (❤️) no cuentan como mensajes sin responder.
 const pool = require('../db/pool');
 const Message = require('../models/Message');
 const Client = require('../models/Client');
@@ -62,10 +63,11 @@ async function processUnanswered(now = new Date()) {
   // El último mensaje de cada chat de las últimas 23 h, si es del cliente y lleva más de `mins` sin respuesta
   const { rows } = await pool.query(
     `SELECT * FROM (
-       SELECT DISTINCT ON (phone) id, phone, direction, status, created_at FROM messages
+       SELECT DISTINCT ON (phone) id, phone, direction, status, content, created_at FROM messages
        WHERE created_at > $1::timestamptz - make_interval(hours => $3) AND phone NOT LIKE 'sim\\_%' AND phone NOT LIKE 'simulate\\_%'
        ORDER BY phone, id DESC) last
-     WHERE direction = 'inbound' AND COALESCE(status, '') NOT IN ('old', 'manual') AND created_at <= $1::timestamptz - make_interval(mins => $2)
+     WHERE direction = 'inbound' AND COALESCE(status, '') NOT IN ('old', 'manual')
+       AND COALESCE(content, '') !~ '^(\\S+ reaccionó a|Quitó su reacción)' AND created_at <= $1::timestamptz - make_interval(mins => $2)
      ORDER BY created_at`,
     [now, mins, VENTANA_HORAS]);
 
@@ -116,6 +118,10 @@ async function processUnanswered(now = new Date()) {
 }
 
 function startRecovery(intervalMs = 5 * 60 * 1000) {
+  if (String(process.env.BOT_DEMORA || '').trim().toLowerCase() !== 'on') {
+    console.log('[demora] apagada (BOT_DEMORA=on para activarla)');
+    return null;
+  }
   const run = () => processUnanswered().catch((err) => console.error('[demora] error:', err.code || err.message));
   return setInterval(run, intervalMs);
 }
