@@ -1,7 +1,7 @@
 {
   "nombre": "captura 21b - notarizar arrendamientos y declaraciones juradas: precio y ubicación",
   "captura": "21b-notarizar-varios-documentos-precio-y-ubicacion.jpeg",
-  "leandro": "Da el precio por documento: contratos de arrendamiento RD$700 y declaraciones juradas RD$700; el precio admite hasta 2 originales o copias por documento. Al pedir la ubicación porque manda a alguien hoy: 'podemos coordinar eso para el día de hoy' y el horario (lunes a viernes).",
+  "leandro": "Da el precio por documento: contratos de arrendamiento RD$700 y declaraciones juradas RD$700; el precio incluye 1 original por documento (cada original adicional es un duplicado; corrección de Leandro, 2026-12-04). Al pedir la ubicación porque manda a alguien hoy: 'podemos coordinar eso para el día de hoy' y el horario (lunes a viernes).",
   "turnos": [
     {
       "texto": "Necesito notarizar varios documentos. Son 2 contratos de arrendamiento de vehículo y 4 declaraciones juradas. Dos no están firmados, los demás sí."
