@@ -5,7 +5,7 @@ const path = require('path');
 const pool = require('../db/pool');
 const Message = require('../models/Message');
 const legalProfile = require('../documentos/legalProfile');
-const { getBusinessInfo, isOpen, formatForPrompt, formatTemasHumano } = require('./businessInfo');
+const { getBusinessInfo, isOpen, cierreActivo, formatCierre, fmtFecha, formatForPrompt, formatTemasHumano } = require('./businessInfo');
 
 const HISTORY_LIMIT = 30;
 const ZONA = 'America/Santo_Domingo';
@@ -83,8 +83,13 @@ async function recentMessages(phone, cutoff = null) {
 async function buildContext({ phone, client, now = new Date(), cutoff = null }) {
   const info = await getBusinessInfo();
   const zona = info.horario?.zona || ZONA;
-  const abierto = isOpen(now, info.horario);
+  const abierto = isOpen(now, info.horario, info.cierre_temporal);
+  const cierre = cierreActivo(now, info.cierre_temporal, zona);
   const negocio = [formatForPrompt(info)];
+  if (cierre) negocio.push(formatCierre(cierre));
+  const estado = cierre
+    ? `cerrado${cierre.motivo ? ` por ${cierre.motivo}` : ''}; reabre el ${fmtFecha(cierre.reabre)}`
+    : (abierto ? 'abierto' : 'cerrado');
   const temas = formatTemasHumano(info.temas_humano);
   if (temas) negocio.push(temas);
   const system = [
@@ -92,7 +97,7 @@ async function buildContext({ phone, client, now = new Date(), cutoff = null }) 
     '---',
     '## Datos del negocio',
     negocio.join('\n'),
-    `Ahora: ${formatNow(now, zona)} (${abierto ? 'abierto' : 'cerrado'})`,
+    `Ahora: ${formatNow(now, zona)} (${estado})`,
     '---',
     '## Ficha del cliente',
     await clientSheet(client),

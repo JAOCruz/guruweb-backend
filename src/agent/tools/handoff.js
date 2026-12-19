@@ -1,6 +1,6 @@
 const pool = require('../../db/pool');
 const { fold } = require('../text');
-const { getBusinessInfo, isOpen } = require('../businessInfo');
+const { getBusinessInfo, isOpen, cierreActivo, fmtFecha } = require('../businessInfo');
 const { assigneeOrAdmins, activeAdminIds, notifyUsers } = require('./notify');
 
 const keyOf = (phone) => `handoff:${phone}`;
@@ -22,6 +22,18 @@ async function sendNotice({ phone, client, urgente, motivo, destino }) {
   });
 }
 
+// El mensaje de espera promete que alguien escribe "a la brevedad": en un cierre temporal se aclara cuándo reabre.
+function mensajeEspera(info, now, ingles = false) {
+  const base = (ingles && info.mensaje_espera_en) || info.mensaje_espera;
+  const c = cierreActivo(now, info.cierre_temporal, info.horario?.zona);
+  if (!c) return base;
+  const fecha = ingles ? c.reabre : fmtFecha(c.reabre);
+  const nota = ingles
+    ? `Please note: we are closed${c.motivo ? ' for the holidays' : ''} and reopen on ${fecha}. Our team will reply then.`
+    : `Le aviso que estamos cerrados${c.motivo ? ` por ${c.motivo}` : ''} y reabrimos el ${fecha} ⏰. El equipo le responde a partir de ese día.`;
+  return [base, nota].filter(Boolean).join('\n\n');
+}
+
 // ctx.lastText: último texto del cliente (string, puede faltar); lo pone el bucle del agente.
 async function pasar_a_humano(args, ctx) {
   const motivo = args && args.motivo ? String(args.motivo) : '';
@@ -29,7 +41,7 @@ async function pasar_a_humano(args, ctx) {
   const ingles = args && args.idioma === 'en';
   const now = ctx.now || new Date();
   const info = await getBusinessInfo();
-  const urgente = !isOpen(now, info.horario) && isUrgent(ctx.lastText);
+  const urgente = !isOpen(now, info.horario, info.cierre_temporal) && isUrgent(ctx.lastText);
 
   require('../../whatsapp/handler').setManualMode(ctx.phone, true); // perezoso: evita require circular
   await pool.query(
@@ -37,7 +49,7 @@ async function pasar_a_humano(args, ctx) {
      ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()`,
     [keyOf(ctx.phone), JSON.stringify({ at: now.toISOString(), motivo, destino, urgente_avisado: urgente })]);
   await sendNotice({ phone: ctx.phone, client: ctx.client, urgente, motivo, destino });
-  return { mensaje: (ingles && info.mensaje_espera_en) || info.mensaje_espera, urgente };
+  return { mensaje: mensajeEspera(info, now, ingles), urgente };
 }
 
 // Chat ya en manual: si el cliente escribe "urgente" fuera de horario, avisa una sola vez.
@@ -49,7 +61,7 @@ const URGENT_ACK = '🚨 Recibido. Avisé al equipo que su caso es urgente; le e
 async function notifyUrgentAfterHandoff(phone, text, now = new Date()) {
   if (!isUrgent(text)) return false;
   const info = await getBusinessInfo();
-  if (isOpen(now, info.horario)) return false;
+  if (isOpen(now, info.horario, info.cierre_temporal)) return false;
   const { rows } = await pool.query(
     `UPDATE wa_bot_state SET value = jsonb_set(value, '{urgente_avisado}', 'true'), updated_at = NOW()
      WHERE key = $1 AND COALESCE((value->>'urgente_avisado')::boolean, false) = false
@@ -61,4 +73,4 @@ async function notifyUrgentAfterHandoff(phone, text, now = new Date()) {
   return true;
 }
 
-module.exports = { pasar_a_humano, notifyUrgentAfterHandoff, URGENT_ACK };
+module.exports = { pasar_a_humano, notifyUrgentAfterHandoff, URGENT_ACK, mensajeEspera };

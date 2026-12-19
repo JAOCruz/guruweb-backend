@@ -22,10 +22,10 @@ async function chatUnassigned(phone) {
 }
 
 // Minutos de horario de atención entre from y to (se detiene al llegar a `cap`).
-function openMinutesBetween(from, to, horario, cap = WAIT_MIN) {
+function openMinutesBetween(from, to, horario, cap = WAIT_MIN, cierre = null) {
   let n = 0;
   for (let t = from.getTime(); t < to.getTime() && n < cap; t += 60000) {
-    if (isOpen(new Date(t), horario)) n++;
+    if (isOpen(new Date(t), horario, cierre)) n++;
   }
   return n;
 }
@@ -33,14 +33,14 @@ function openMinutesBetween(from, to, horario, cap = WAIT_MIN) {
 // → cuántos avisos nuevos salieron.
 async function checkUnattended(now = new Date()) {
   const info = await getBusinessInfo();
-  if (!isOpen(now, info.horario)) return 0;
+  if (!isOpen(now, info.horario, info.cierre_temporal)) return 0;
   const { rows } = await pool.query(
     `SELECT key, value FROM wa_bot_state WHERE key LIKE 'assigned:%' AND COALESCE((value->>'avisado')::boolean, false) = false`);
   let sent = 0;
   for (const { key, value } of rows) {
     const phone = key.slice('assigned:'.length);
     const at = new Date(value.at);
-    if (openMinutesBetween(at, now, info.horario) < WAIT_MIN) continue;
+    if (openMinutesBetween(at, now, info.horario, WAIT_MIN, info.cierre_temporal) < WAIT_MIN) continue;
     const c = await pool.query(
       `SELECT c.name, c.assigned_to, u.name AS user_name, u.username FROM clients c LEFT JOIN users u ON u.id = c.assigned_to WHERE c.phone = $1`, [phone]);
     const client = c.rows[0];

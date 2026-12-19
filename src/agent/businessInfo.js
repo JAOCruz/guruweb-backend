@@ -26,9 +26,35 @@ function toMinutes(hhmm) {
   return h * 60 + (m || 0);
 }
 
-// Abre inclusivo, cierra exclusivo, evaluado en la zona del horario.
-function isOpen(date, horario) {
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+// cierre_temporal: { desde: 'AAAA-MM-DD', hasta: 'AAAA-MM-DD', motivo } — ambos días incluidos, en hora de RD.
+// → { desde, hasta, reabre, motivo } si `date` cae dentro; si no (o el cierre está mal escrito), null.
+function cierreActivo(date, cierre, zona = 'America/Santo_Domingo') {
+  if (!cierre || !ISO_DAY.test(cierre.desde || '') || !ISO_DAY.test(cierre.hasta || '')) return null;
+  const hoy = new Intl.DateTimeFormat('en-CA', { timeZone: zona, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+  if (hoy < cierre.desde || hoy > cierre.hasta) return null;
+  const reabre = new Date(Date.parse(`${cierre.hasta}T12:00:00Z`) + DAY_MS).toISOString().slice(0, 10);
+  return { desde: cierre.desde, hasta: cierre.hasta, reabre, motivo: String(cierre.motivo || '').trim() };
+}
+
+// 'AAAA-MM-DD' → "martes 5 de enero" (mediodía UTC: el mismo día en RD).
+function fmtFecha(iso) {
+  return new Intl.DateTimeFormat('es-DO', { timeZone: 'UTC', weekday: 'long', day: 'numeric', month: 'long' })
+    .format(new Date(`${iso}T12:00:00Z`)).replace(',', '');
+}
+
+function formatCierre(c) {
+  const motivo = c.motivo ? ` por ${c.motivo}` : '';
+  return `Cierre temporal: el negocio está cerrado${motivo} del ${fmtFecha(c.desde)} al ${fmtFecha(c.hasta)}; ` +
+    `reabre el ${fmtFecha(c.reabre)} en el horario de siempre. Mientras tanto nadie del equipo atiende ni revisa nada.`;
+}
+
+// Abre inclusivo, cierra exclusivo, evaluado en la zona del horario. Durante un cierre temporal, siempre cerrado.
+function isOpen(date, horario, cierre = null) {
   if (!horario) return false;
+  if (cierreActivo(date, cierre, horario.zona || 'America/Santo_Domingo')) return false;
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone: horario.zona || 'America/Santo_Domingo',
     weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -87,4 +113,4 @@ function formatTemasHumano(t) {
   return lines.join('\n');
 }
 
-module.exports = { getBusinessInfo, isOpen, formatForPrompt, formatTemasHumano, clearCache };
+module.exports = { getBusinessInfo, isOpen, cierreActivo, formatCierre, fmtFecha, formatForPrompt, formatTemasHumano, clearCache };

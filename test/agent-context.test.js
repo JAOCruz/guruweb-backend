@@ -363,3 +363,17 @@ test('micro asesorías (Leandro, 2026-11-27): explica con buscar_ley, cita solo 
   assert.ok(g.includes('Política No. 2'));
   assert.doesNotMatch(g, /Nada de asesoría legal definitiva\n/);
 });
+
+// Leandro (2026-12-19): cerrados por vacaciones desde el 18 de diciembre; reabren el martes 5 de enero.
+test('buildContext en un cierre temporal dice "cerrado" y la fecha en que reabre, aunque sea día laborable', async () => {
+  await pool.query(`INSERT INTO business_info (clave, valor) VALUES ('cierre_temporal', $1::jsonb)
+    ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor`,
+  [JSON.stringify({ desde: '2026-10-05', hasta: '2026-10-06', motivo: 'vacaciones' })]);
+  clearCache();
+  const mon = await buildContext({ phone: PHONE, client: ctx.client, now: MONDAY });
+  assert.match(mon.system, /Ahora: lunes, 5 de octubre de 2026, 11:00 \(cerrado por vacaciones; reabre el miércoles 7 de octubre\)/);
+  assert.match(mon.system, /Cierre temporal: el negocio está cerrado por vacaciones del lunes 5 de octubre al martes 6 de octubre; reabre el miércoles 7 de octubre/);
+  const after = await buildContext({ phone: PHONE, client: ctx.client, now: new Date('2026-10-07T15:00:00Z') });
+  assert.match(after.system, /\(abierto\)/);
+  assert.doesNotMatch(after.system, /Cierre temporal: el negocio/);
+});

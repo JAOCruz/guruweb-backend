@@ -46,7 +46,7 @@ async function processFollowups(now = new Date()) {
   const info = await getBusinessInfo();
   const cfg = info.seguimiento_cotizaciones;
   if (!cfg || cfg.activo !== true) return { sent: 0, apagado: true };
-  if (!isOpen(now, info.horario)) return { sent: 0, cerrado: true };
+  if (!isOpen(now, info.horario, info.cierre_temporal)) return { sent: 0, cerrado: true };
   const pedidas = Number(cfg.horas) > 0 ? Number(cfg.horas) : MAX_HOURS;
   const horas = Math.min(pedidas, MAX_HOURS);
   const zona = info.horario?.zona || 'America/Santo_Domingo';
