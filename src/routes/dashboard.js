@@ -1,6 +1,6 @@
 const express = require('express');
 const pool = require('../db/pool');
-const { authenticate } = require('../middleware/auth');
+const { authenticate, requireRole } = require('../middleware/auth');
 const User = require('../models/User');
 const { getEnabledAvatars } = require('../services/avatarSettings');
 const Appointment = require('../models/Appointment');
@@ -136,7 +136,7 @@ router.get('/knowledge', (req, res) => {
   res.json({ topics, institutions, serviceCategories });
 });
 
-router.put('/knowledge/topics/:key', (req, res) => {
+router.put('/knowledge/topics/:key', requireRole('admin'), (req, res) => {
   const topic = LEGAL_TOPICS[req.params.key];
   if (!topic) return res.status(404).json({ error: 'Topic not found' });
   const { title, content, law_refs, keywords } = req.body;

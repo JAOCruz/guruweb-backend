@@ -113,27 +113,12 @@ app.use(
 );
 
 // CORS Middleware
-const allowedOrigins = require("./utils/corsOrigins").allowedOrigins(); // lista fija + ALLOWED_ORIGINS
+const { corsOriginCheck } = require("./utils/corsOrigins"); // lista fija + ALLOWED_ORIGINS, nada más
 
 // Public read-only data for the website (any origin, no cookies): mounted before the CORS allow-list
 app.use("/api/public", require("./routes/publicModels"));
 
-app.use(
-  cors({
-    origin: function (origin, callback) {
-      if (!origin) return callback(null, true);
-      if (
-        allowedOrigins.indexOf(origin) !== -1 ||
-        process.env.NODE_ENV !== "production"
-      ) {
-        callback(null, true);
-      } else {
-        callback(new Error("Not allowed by CORS"));
-      }
-    },
-    credentials: true,
-  })
-);
+app.use(cors({ origin: corsOriginCheck(), credentials: true }));
 
 // Webhook route needs the raw body to verify Meta's X-Hub-Signature-256.
 // This parser runs only for /webhook/whatsapp and prevents the later express.json()
@@ -375,7 +360,7 @@ app.listen(PORT, "0.0.0.0", () => {
   console.log(`📍 Environment: ${process.env.NODE_ENV || "development"}`);
   console.log(`🔗 API: http://localhost:${PORT}`);
   console.log(`🏥 Health check: http://localhost:${PORT}/health`);
-  console.log(`✅ CORS enabled for: ${allowedOrigins.join(", ")}`);
+  console.log(`✅ CORS enabled for: ${require("./utils/corsOrigins").allowedOrigins().join(", ")}`);
 
   // Auto-reconnect saved WhatsApp sessions (credentials live in PostgreSQL)
   // Skip when Cloud API is enabled to avoid having two active sessions for the same number.

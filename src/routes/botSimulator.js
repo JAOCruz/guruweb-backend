@@ -1,4 +1,5 @@
 const express = require('express');
+const { safeMime, safeFilename } = require('../utils/safeMime');
 const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
@@ -186,8 +187,8 @@ router.get('/simulate/file/:mediaId', authenticate, requireRole('admin'), async 
     if (!absPath.startsWith(path.resolve(UPLOADS_BASE))) {
       return res.status(403).json({ error: 'Access denied' });
     }
-    res.setHeader('Content-Type', media.mime_type || 'application/octet-stream');
-    res.setHeader('Content-Disposition', `inline; filename="${media.original_name || media.saved_name}"`);
+    res.setHeader('Content-Type', safeMime(media.mime_type));
+    res.setHeader('Content-Disposition', `inline; filename="${safeFilename(media.original_name || media.saved_name)}"`);
     res.sendFile(absPath);
   } catch (err) {
     console.error('[BotSimulator] File serve error:', err.message);

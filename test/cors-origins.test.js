@@ -17,3 +17,20 @@ test('ALLOWED_ORIGINS agrega sitios separados por coma, sin espacios ni barra fi
   assert.ok(list.includes('https://guruweb-dashboard-prod.netlify.app'));
   assert.ok(!list.includes(''));
 });
+
+// Auditoría 2026-12-19: con NODE_ENV distinto de "production" el backend aceptaba CORS con credenciales de cualquier
+// origen (probado en prod: Origin https://evil.example → access-control-allow-origin reflejado). Ahora solo la lista.
+const { corsOriginCheck } = require('../src/utils/corsOrigins');
+const check = (origin, env) => new Promise((resolve) => corsOriginCheck(env)(origin, (err, ok) => resolve(err ? 'error' : ok)));
+
+test('un origen ajeno se rechaza aunque NODE_ENV no sea "production"', async () => {
+  for (const NODE_ENV of ['production', 'development', 'prod', undefined]) {
+    assert.equal(await check('https://evil.example', { NODE_ENV }), 'error');
+  }
+});
+test('el dashboard, la landing y los de ALLOWED_ORIGINS pasan; sin Origin (curl, webhooks) también', async () => {
+  assert.equal(await check('https://guruweb-dashboard-prod.netlify.app', {}), true);
+  assert.equal(await check('https://gurusolucionesrd.com', {}), true);
+  assert.equal(await check('https://prueba.netlify.app', { ALLOWED_ORIGINS: 'https://prueba.netlify.app/' }), true);
+  assert.equal(await check(undefined, {}), true);
+});

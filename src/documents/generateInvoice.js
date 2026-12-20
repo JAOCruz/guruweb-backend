@@ -18,6 +18,25 @@ const clean = (s) => String(s)
   .replace(/[ \t]{2,}/g, ' ')
   .trim();
 
+// Todo texto que venga de usuarios o clientes se escapa antes de entrar al HTML del PDF.
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+// WeasyPrint solo carga recursos data: (el logo va en base64); file:, http: y https: se rechazan.
+const WEASY_SCRIPT = `
+import sys
+import weasyprint
+try:
+    from weasyprint.urls import URLFetcher
+    fetcher = URLFetcher(allowed_protocols=['data'])
+except ImportError:
+    def fetcher(url, *args, **kwargs):
+        if not url.startswith('data:'):
+            raise ValueError('recurso bloqueado: ' + url[:40])
+        return weasyprint.default_url_fetcher(url, *args, **kwargs)
+weasyprint.HTML(filename=sys.argv[1], url_fetcher=fetcher).write_pdf(sys.argv[2])
+`;
+
 function toBase64(filePath) {
   if (!fs.existsSync(filePath)) return '';
   const ext = path.extname(filePath).toLowerCase();
@@ -41,14 +60,14 @@ function pendingLabel(item) {
   return r && r.min && r.max ? `Por confirmar (RD$${Number(r.min).toLocaleString('en-US')} – RD$${Number(r.max).toLocaleString('en-US')})` : 'Por confirmar';
 }
 
-async function generateInvoicePDF({ clientName, clientPhone, docNumber, date, items, notes, type = 'COTIZACIÓN', discountType = null, discountValue = 0, discountAmount = 0, discountCode = null }) {
+function renderInvoiceHTML({ clientName, docNumber, date, items, notes, type = 'COTIZACIÓN', discountType = null, discountValue = 0, discountAmount = 0, discountCode = null }) {
   const lineTotal = (i) => (pendingLabel(i) ? 0 : i.cantidad * i.precio);
   const subtotal = items.reduce((s, i) => s + lineTotal(i), 0);
   const itbis = items.some(i => i.itbis)
     ? items.reduce((s, i) => s + (i.itbis ? lineTotal(i) * 0.18 : 0), 0)
     : 0;
   const discountLabel = discountType
-    ? `DESCUENTO${discountType === 'percentage' ? ` (${discountValue}%)` : discountType === 'coupon' && discountCode ? ` (cupón ${discountCode})` : ''}`
+    ? `DESCUENTO${discountType === 'percentage' ? ` (${Number(discountValue) || 0}%)` : discountType === 'coupon' && discountCode ? ` (cupón ${esc(discountCode)})` : ''}`
     : 'DESCUENTO';
   const total = Math.max(0, subtotal + itbis - Number(discountAmount || 0));
 
@@ -60,8 +79,8 @@ async function generateInvoicePDF({ clientName, clientPhone, docNumber, date, it
 
   const itemsHTML = paddedItems.map((item, i) => {
     const isEmpty = !item.desc;
-    let desc = isEmpty ? '&nbsp;' : clean(item.desc).substring(0, 90);
-    if (!isEmpty && Number(item.cantidad) > 1) desc += ` (x${item.cantidad})`;
+    let desc = isEmpty ? '&nbsp;' : esc(clean(item.desc).substring(0, 90));
+    if (!isEmpty && Number(item.cantidad) > 1) desc += ` (x${Number(item.cantidad)})`;
     const pending = isEmpty ? null : pendingLabel(item);
     const price = isEmpty ? '' : pending || fmt(item.precio);
     const amount = isEmpty ? '' : pending ? '—' : fmt(item.cantidad * item.precio);
@@ -80,7 +99,7 @@ async function generateInvoicePDF({ clientName, clientPhone, docNumber, date, it
 <html lang="es">
 <head>
 <meta charset="UTF-8">
-<title>${docNumber}</title>
+<title>${esc(docNumber)}</title>
 <style>
   @page {
     size: letter;
@@ -279,8 +298,8 @@ async function generateInvoicePDF({ clientName, clientPhone, docNumber, date, it
 
   <!-- DOC REF (tipo + número) -->
   <div class="doc-ref">
-    <div class="ref-type">${type}</div>
-    <div>${docNumber}</div>
+    <div class="ref-type">${esc(type)}</div>
+    <div>${esc(docNumber)}</div>
   </div>
 
   <!-- HEADER -->
@@ -294,11 +313,11 @@ async function generateInvoicePDF({ clientName, clientPhone, docNumber, date, it
   <table class="fields-table">
     <tr>
       <td class="field-label">FECHA:</td>
-      <td class="field-line">${date || '&nbsp;'}</td>
+      <td class="field-line">${date ? esc(date) : '&nbsp;'}</td>
     </tr>
     <tr>
       <td class="field-label">CLIENTE:</td>
-      <td class="field-line">${clientName || '&nbsp;'}</td>
+      <td class="field-line">${clientName ? esc(clientName) : '&nbsp;'}</td>
     </tr>
     <tr>
       <td class="field-label">RNC:</td>
@@ -321,7 +340,7 @@ async function generateInvoicePDF({ clientName, clientPhone, docNumber, date, it
       <tr>
         <td class="notes-cell" colspan="2">
           <div class="notes-label">NOTAS (OBSERVACIONES):</div>
-          ${notes ? `<div class="notes-text">${clean(notes).replace(/\n/g, '<br>')}</div>` : ''}
+          ${notes ? `<div class="notes-text">${esc(clean(notes)).replace(/\n/g, '<br>')}</div>` : ''}
           ${validityNote(type) ? `<div class="notes-text"><strong>${validityNote(type)}</strong></div>` : ''}
         </td>
         <td class="totals-cell" colspan="2">
@@ -360,7 +379,12 @@ async function generateInvoicePDF({ clientName, clientPhone, docNumber, date, it
 
 </body>
 </html>`;
+  return html;
+}
 
+async function generateInvoicePDF(args) {
+  const { docNumber } = args;
+  const html = renderInvoiceHTML(args);
   const safeDocNumber = docNumber.replace(/[^a-zA-Z0-9-]/g, '_');
   const tmpHtml = path.join(OUT_DIR, `${safeDocNumber}.html`);
   const outPdf = path.join(OUT_DIR, `${safeDocNumber}.pdf`);
@@ -370,12 +394,7 @@ async function generateInvoicePDF({ clientName, clientPhone, docNumber, date, it
   try {
     console.log(`[PDF] Generating: ${outPdf}`);
     // Security: use spawnSync with argument arrays instead of execSync with string interpolation
-    const script = `
-import sys
-import weasyprint
-weasyprint.HTML(filename=sys.argv[1]).write_pdf(sys.argv[2])
-`;
-    const result = spawnSync('python3', ['-c', script, tmpHtml, outPdf], {
+    const result = spawnSync('python3', ['-c', WEASY_SCRIPT, tmpHtml, outPdf], {
       timeout: 30000,
       encoding: 'utf-8',
     });
@@ -412,4 +431,4 @@ function generateDocNumber(type = 'COT') {
   return `${type}-${year}-${seq}`;
 }
 
-module.exports = { generateInvoicePDF, generateInvoiceFromTemplate, generateDocNumber, validityNote, pendingLabel };
+module.exports = { generateInvoicePDF, renderInvoiceHTML, WEASY_SCRIPT, generateInvoiceFromTemplate, generateDocNumber, validityNote, pendingLabel };

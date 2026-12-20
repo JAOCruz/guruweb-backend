@@ -1,4 +1,5 @@
 const express = require('express');
+const { safeMime, safeFilename } = require('../utils/safeMime');
 const path = require('path');
 const fs = require('fs');
 const { authenticate } = require('../middleware/auth');
@@ -49,9 +50,9 @@ router.get('/:id/download', async (req, res) => {
       return res.status(404).json({ error: 'File not found on disk' });
     }
 
-    res.setHeader('Content-Type', media.mime_type || 'application/octet-stream');
+    res.setHeader('Content-Type', safeMime(media.mime_type));
     // Security: force attachment instead of inline to prevent XSS via malicious files
-    res.setHeader('Content-Disposition', `attachment; filename="${media.original_name || media.saved_name}"`);
+    res.setHeader('Content-Disposition', `attachment; filename="${safeFilename(media.original_name || media.saved_name)}"`);
     res.sendFile(absPath);
   } catch (err) {
     console.error('Download media error:', err);

@@ -19,4 +19,14 @@ function allowedOrigins(env = process.env) {
   return [...new Set([...FIXED, ...extra])];
 }
 
-module.exports = { allowedOrigins };
+// Solo la lista (antes, con NODE_ENV distinto de "production" se aceptaba cualquier origen con credenciales).
+// Sin Origin (curl, webhooks, apps) se deja pasar: CORS solo protege a los navegadores.
+function corsOriginCheck(env = process.env) {
+  const list = allowedOrigins(env);
+  return (origin, callback) => {
+    if (!origin || list.includes(origin)) return callback(null, true);
+    return callback(new Error('Not allowed by CORS'));
+  };
+}
+
+module.exports = { allowedOrigins, corsOriginCheck };

@@ -1,13 +1,13 @@
 const { Pool } = require('pg');
+const { sslFor } = require('./sslConfig');
 
 // Support DATABASE_URL (Railway/Heroku) or individual env vars
-const isProduction = process.env.NODE_ENV === 'production';
 
 let poolConfig;
 if (process.env.DATABASE_URL) {
   poolConfig = {
     connectionString: process.env.DATABASE_URL,
-    ssl: isProduction ? { rejectUnauthorized: false } : false,
+    ssl: sslFor(process.env.DATABASE_URL),
   };
 } else {
   poolConfig = {
@@ -16,7 +16,7 @@ if (process.env.DATABASE_URL) {
     database: process.env.DB_NAME || 'guru_legal_bot',
     user: process.env.DB_USER || 'postgres',
     password: process.env.DB_PASSWORD || '',
-    ssl: isProduction ? { rejectUnauthorized: false } : false,
+    ssl: sslFor(`postgresql://${process.env.DB_HOST || 'localhost'}`),
   };
 }
 
